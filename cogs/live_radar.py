@@ -7,6 +7,7 @@ import json
 import time
 from datetime import datetime, timezone, timedelta
 from utils.storage import load_json, save_json_atomic
+from utils.erlc_limits import kalan_bekleme, blok_kaydet
 
 RADAR_KANAL_ID = 1553721461389266974
 RDM_LOG_KANAL_ID = 1554099605837185044
@@ -233,6 +234,7 @@ class LiveRadar(commands.Cog):
         kill_data = load_json(KILLER_FILE, {"islenen_killer": [], "gunluk_safezone_ihlalleri": {}})
         self.islenen_killer = set(kill_data.get("islenen_killer", []))
         self._son_taze_cekimi = 0.0
+        self.aktif_guncelleme_ts = 0.0
 
         # 1. Arkaplan anlık konum döngüsü (3 saniye: Panellerin anında yanıt vermesi için)
         self.arkaplan_konum_loop.start()
@@ -318,6 +320,8 @@ class LiveRadar(commands.Cog):
         api_key = os.getenv("ERLC_API_KEY")
         if not api_key:
             return
+        if kalan_bekleme() > 0:
+            return
 
         # 1. ER:LC API Verisini Çek
         try:
@@ -325,13 +329,8 @@ class LiveRadar(commands.Cog):
             headers = {'Server-Key': api_key}
             async with session.get('https://api.erlc.gg/v2/server?Players=true&KillLogs=true', headers=headers, timeout=5) as resp:
                 if resp.status == 429:
-                    retry_after = resp.headers.get("Retry-After", "5")
-                    try:
-                        wait_sec = float(retry_after)
-                    except ValueError:
-                        wait_sec = 5.0
-                    print(f"[RADAR] ER:LC API 429 Rate Limit. {wait_sec}s bekleniyor...", flush=True)
-                    await asyncio.sleep(min(wait_sec, 8.0))
+                    sn = blok_kaydet(resp.headers)
+                    print(f"[RADAR] ER:LC API 429 Rate Limit. {sn}s bekleniyor...", flush=True)
                     return
                 elif resp.status != 200:
                     return
@@ -373,6 +372,7 @@ class LiveRadar(commands.Cog):
 
         # Aktif oyuncuları ve son konumları anlık güncelle
         self.aktif_oyuncular = yeni_aktif
+        self.aktif_guncelleme_ts = time.time()
         self.son_konumlar.update(yeni_aktif)
 
         # 3. Kill Loglarını ve Safezone / E.S.K İhlallerini Anında İşle
@@ -388,7 +388,7 @@ class LiveRadar(commands.Cog):
         """
         api_key = os.getenv("ERLC_API_KEY", "").strip("'\" \r\n\t")
         now = time.time()
-        if api_key and (now - getattr(self, "_son_taze_cekimi", 0.0) >= 1.5):
+        if api_key and kalan_bekleme() <= 0 and (now - getattr(self, "_son_taze_cekimi", 0.0) >= 1.5):
             self._son_taze_cekimi = now
             try:
                 session = await self.get_session()
@@ -427,10 +427,15 @@ class LiveRadar(commands.Cog):
                             }
                         if yeni_aktif:
                             self.aktif_oyuncular = yeni_aktif
+                            self.aktif_guncelleme_ts = time.time()
                             self.son_konumlar.update(yeni_aktif)
+                    elif resp.status == 429:
+                        blok_kaydet(resp.headers)
             except Exception:
                 pass
-        return self.aktif_oyuncular or self.son_konumlar or {}
+        if time.time() - self.aktif_guncelleme_ts > 20:
+            return {}
+        return self.aktif_oyuncular or {}
 
     @tasks.loop(seconds=15)
     async def discord_dashboard_loop(self):

@@ -5,6 +5,7 @@ import aiohttp
 import os
 import asyncio
 from datetime import datetime, timezone
+from utils.erlc_limits import kalan_bekleme, blok_kaydet
 
 class BotStatus(commands.Cog):
     """
@@ -42,6 +43,8 @@ class BotStatus(commands.Cog):
         api_key = os.getenv("ERLC_API_KEY")
         if not api_key:
             return False
+        if kalan_bekleme() > 0:
+            return False
 
         try:
             session = await self.get_session()
@@ -60,6 +63,9 @@ class BotStatus(commands.Cog):
                     self.last_server_name = data.get("Name", "Piyade Roleplay")
                     self.has_data = True
                     return True
+                elif resp.status == 429:
+                    blok_kaydet(resp.headers)
+                    return False
                 else:
                     return False
         except Exception:

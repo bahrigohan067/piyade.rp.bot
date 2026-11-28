@@ -111,6 +111,25 @@ def normalize_erlc_cmd(text: str) -> str:
     return t
 
 
+def ilkyardim_komutu_mu(cmd_clean: str, cmd_arg: str = "") -> bool:
+    cmd_norm = normalize_erlc_cmd(cmd_clean)
+    arg_norm = normalize_erlc_cmd(cmd_arg)
+    comp_norm = cmd_norm.replace("-", "").replace("_", "").replace(" ", "")
+    return (
+        comp_norm == "ilkyardim" or
+        cmd_norm in ("ilkyardim", "ilk-yardim", "ilk_yardim", "iy") or
+        (cmd_norm == "ilk" and "yardim" in arg_norm) or
+        cmd_norm in ("yardim", "yardım")
+    )
+
+
+async def _etkilesim_yanitla(interaction: discord.Interaction, content: str, ephemeral: bool = True):
+    if interaction.response.is_done():
+        await interaction.followup.send(content, ephemeral=ephemeral)
+    else:
+        await interaction.response.send_message(content, ephemeral=ephemeral)
+
+
 # =====================================================================
 # 2. ADIM: 3 AŞAMALI MÜDAHALE BUTONLARI (20 SANİYE SÜRELİ & KARIŞIK DİZİLİMLİ)
 # =====================================================================
@@ -189,6 +208,10 @@ class IlkYardimAsamaView(discord.ui.View):
                 # Hatalı sıralama! Mesaj silinecek ve işlemin başarısız olduğu belirtilecek.
                 self.finished = True
                 self.stop()
+                try:
+                    await interaction.response.defer()
+                except Exception:
+                    pass
                 await self.on_fail(
                     interaction,
                     f"Müdahale aşamalarına yanlış sırayla bastınız! (Seçilen: `{asama_metni}`, Beklenen: `{self.dogru_asamalar[self.current_step]}`)"
@@ -218,13 +241,21 @@ class IlkYardimSecimView(discord.ui.View):
         self.secildi = True
         self.stop()
 
-        await self.cog.baslat_asama_sureci(
-            interaction=interaction,
-            member=self.member,
-            healer_roblox=self.healer_roblox,
-            hedef_roblox=self.hedef_roblox,
-            tur_key=tur_key
-        )
+        try:
+            await self.cog.baslat_asama_sureci(
+                interaction=interaction,
+                member=self.member,
+                healer_roblox=self.healer_roblox,
+                hedef_roblox=self.hedef_roblox,
+                tur_key=tur_key
+            )
+        except Exception as e:
+            self.cog.aktif_ilkyardimlar.discard(self.member.id)
+            print(f"[İLK YARDIM HATA] Aşama süreci başlatılamadı ({self.healer_roblox}): {e}", flush=True)
+            try:
+                await _etkilesim_yanitla(interaction, "❌ İlk yardım aşaması başlatılırken bir hata oluştu. Lütfen tekrar deneyin.", ephemeral=True)
+            except Exception:
+                pass
 
     @discord.ui.button(label="Açık yara", emoji="🩸", style=discord.ButtonStyle.danger, custom_id="btn_iy_acik_yara")
     async def btn_acik_yara(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -254,6 +285,7 @@ class IlkYardimSistemi(commands.Cog):
         self.bot = bot
         self.islenen_komutlar: set = set()
         self.aktif_ilkyardimlar: set = set()
+        self._son_tetik: dict[int, float] = {}
         self._session: Optional[aiohttp.ClientSession] = None
 
     def cog_unload(self):
@@ -268,19 +300,9 @@ class IlkYardimSistemi(commands.Cog):
     # ── 1. ER:LC EVENT WEBHOOK DİNLEYİCİSİ (;ilkyardım) ──
     @commands.Cog.listener("on_erlc_custom_command")
     async def on_erlc_custom_command(self, origin_id: str, cmd_clean: str, cmd_arg: str, timestamp: any, raw_data: dict):
-        cmd_norm = normalize_erlc_cmd(cmd_clean)
-        arg_norm = normalize_erlc_cmd(cmd_arg)
-        comp_norm = cmd_norm.replace("-", "").replace("_", "").replace(" ", "")
-
-        # ;ilkyardım, ;ilkyardim, ;İlkyardım, ;ILKYARDIM, ;ilk-yardım, ;ilk yardım, ;iy, ;yardım vb. tüm yazılışları yakala
-        is_ilkyardim = (
-            comp_norm == "ilkyardim" or
-            cmd_norm in ("ilkyardim", "ilk-yardim", "ilk_yardim", "iy") or
-            (cmd_norm == "ilk" and "yardim" in arg_norm) or
-            cmd_norm in ("yardim", "yardım")
-        )
-        if not is_ilkyardim:
+        if not ilkyardim_komutu_mu(cmd_clean, cmd_arg):
             return
+        cmd_norm = normalize_erlc_cmd(cmd_clean)
 
         print(
             f"[İLK YARDIM WEBHOOK] 🎯 ;ilkyardım algılandı! Origin(Roblox ID): '{origin_id}' | "
@@ -297,20 +319,36 @@ class IlkYardimSistemi(commands.Cog):
     # ── 2. YEDEK: WEBHOOK KANALI METİN/EMBED DİNLEYİCİSİ ──
     @commands.Cog.listener("on_message")
     async def on_message(self, message: discord.Message):
+        if self.bot.user and message.author.id == self.bot.user.id:
+            return
         if not (message.author.bot or message.webhook_id):
             return
 
         for embed in message.embeds:
             desc = embed.description or ""
-            title = embed.title or ""
-            combined = normalize_erlc_cmd(f"{message.content or ''} {title} {desc}")
-            if any(t in combined for t in ["ilkyardim", "ilk-yardim", "ilk yardim", "yardim"]):
-                m_used = re.search(r"\[?([A-Za-z0-9_]+)\]?(?::(\d+))?\s+used the command:\s*([^\n\r]+)", desc, re.IGNORECASE)
-                if m_used:
-                    p_name = m_used.group(1).strip()
-                    u_id = (m_used.group(2) or "").strip()
-                    await self.handle_ilkyardim_trigger(origin_id=u_id, player_raw=p_name, cmd_arg="", timestamp=int(time.time()))
-                    return
+            m_used = re.search(r"\[?([A-Za-z0-9_]+)\]?(?::(\d+))?\s+used the command:\s*([^\n\r]+)", desc, re.IGNORECASE)
+            if m_used:
+                raw_komut = m_used.group(3).strip()
+                if not raw_komut.startswith(";"):
+                    continue
+                sonrasi = raw_komut[1:].strip()
+                if not sonrasi:
+                    continue
+                parts = sonrasi.split(None, 1)
+                c_clean = parts[0]
+                c_arg = parts[1].strip() if len(parts) > 1 else ""
+                if not ilkyardim_komutu_mu(c_clean, c_arg):
+                    continue
+                p_name = m_used.group(1).strip()
+                u_id = (m_used.group(2) or "").strip()
+                cmd_norm = normalize_erlc_cmd(c_clean)
+                await self.handle_ilkyardim_trigger(
+                    origin_id=u_id,
+                    player_raw=p_name,
+                    cmd_arg=c_arg if cmd_norm != "ilk" else "",
+                    timestamp=int(time.time())
+                )
+                return
 
     async def handle_ilkyardim_trigger(self, origin_id: str, player_raw: str, cmd_arg: str, timestamp: any):
         # Tekrarlayan eventleri filtrele
@@ -363,7 +401,7 @@ class IlkYardimSistemi(commands.Cog):
             return
 
         # 3. Discord Üyesini Bul
-        discord_id = roblox_to_discord(roblox_id, roblox_name)
+        discord_id = roblox_to_discord(roblox_id, roblox_name if not roblox_id else "")
         member = None
         if discord_id:
             member = guild.get_member(discord_id)
@@ -373,40 +411,18 @@ class IlkYardimSistemi(commands.Cog):
                 except Exception:
                     member = None
 
-        if not member and roblox_name:
-            r_lower = roblox_name.lower()
-            for m in guild.members:
-                disp_parts = [p.strip().lower() for p in m.display_name.split("|")]
-                if (
-                    r_lower == m.display_name.lower() or
-                    r_lower in disp_parts or
-                    r_lower == m.name.lower() or
-                    (m.nick and r_lower == m.nick.lower()) or
-                    r_lower in m.display_name.lower()
-                ):
-                    member = m
-                    break
-
-            if not member:
-                try:
-                    queried = await guild.query_members(query=roblox_name, limit=5)
-                    for qm in queried:
-                        if (
-                            r_lower == qm.display_name.lower() or
-                            r_lower in qm.display_name.lower() or
-                            r_lower == qm.name.lower()
-                        ):
-                            member = qm
-                            break
-                except Exception:
-                    pass
-
         # Discord eşleşmesi bulunamadıysa (Aşama C: Tam geri bildirim)
         if not member:
             print(f"[İLK YARDIM HATA] '{roblox_name or roblox_id}' için Discord kaydı/eşleşmesi bulunamadı!", flush=True)
             if roblox_name:
                 asyncio.create_task(send_erlc_command(f":pm {roblox_name} Ilk yardim icin Discord hesabinizi Piyade RP ile eslestirmelisiniz!"))
             return
+
+        now_ts = time.time()
+        if now_ts - self._son_tetik.get(member.id, 0.0) < 3.0:
+            print(f"[İLK YARDIM] Çift tetik yok sayıldı (3 sn içi): '{roblox_name or roblox_id}' ({member.id})", flush=True)
+            return
+        self._son_tetik[member.id] = now_ts
 
         if not roblox_name:
             r_ad, _ = discord_to_roblox(member.id, member.display_name)
@@ -448,10 +464,6 @@ class IlkYardimSistemi(commands.Cog):
             aktif_oyuncular = getattr(radar_cog, "aktif_oyuncular", {}) or {}
 
         if not aktif_oyuncular:
-            # Yedek: son_konumlar
-            aktif_oyuncular = getattr(radar_cog, "son_konumlar", {}) or {}
-
-        if not aktif_oyuncular:
             return False, "oyunda_degil", None, None, None
 
         kayitli_ad, kayitli_id = discord_to_roblox(member.id, member.display_name)
@@ -488,15 +500,6 @@ class IlkYardimSistemi(commands.Cog):
                             healer_loc = p_loc
                             break
                 if healer_loc:
-                    break
-
-        # 4. Hala bulunamadıysa radarın son_konumlar önbelleğini tara
-        if not healer_loc and hasattr(radar_cog, "son_konumlar"):
-            for p_name, p_loc in (radar_cog.son_konumlar or {}).items():
-                p_rid = str(p_loc.get("roblox_id") or "")
-                if (aranan_id and p_rid == aranan_id) or (aranan_ad and p_name.lower() == aranan_ad.lower()):
-                    healer_gercek_ad = p_name
-                    healer_loc = p_loc
                     break
 
         if not healer_loc or not healer_gercek_ad:
@@ -553,7 +556,7 @@ class IlkYardimSistemi(commands.Cog):
             msg = "⚠️ **Zaten devam eden aktif bir ilk yardım müdahaleniz bulunuyor!** Lütfen Discord DM kutunuzu kontrol edin."
             print(f"[İLK YARDIM BİLGİ] {healer_roblox_name} zaten devam eden bir ilk yardıma sahip.", flush=True)
             if interaction:
-                return await interaction.response.send_message(msg, ephemeral=True)
+                return await _etkilesim_yanitla(interaction, msg, ephemeral=True)
             try:
                 await member.send(msg)
             except Exception:
@@ -562,135 +565,140 @@ class IlkYardimSistemi(commands.Cog):
                 asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Zaten aktif ilk yardiminiz var! Discord DM kutunuzu kontrol edin."))
             return
 
-        # 2. Kullanıcı argüman olarak kendi adını yazdıysa engelle ([ Bir kullanıcı kendine ilkyardım uygulayamaz. ])
-        if cmd_arg and healer_roblox_name and cmd_arg.strip().lower() == healer_roblox_name.strip().lower():
-            msg = "❌ **Kendinize ilk yardım uygulayamazsınız!** İlk yardım yalnızca yakınınızdaki başka bir yaralıya uygulanabilir."
-            print(f"[İLK YARDIM UYARI] {healer_roblox_name} kendine ilk yardım uygulamaya çalıştı.", flush=True)
-            if interaction:
-                return await interaction.response.send_message(msg, ephemeral=True)
-            try:
-                await member.send(msg)
-            except Exception:
-                pass
-            asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Kendinize ilk yardim uygulayamazsiniz!"))
-            return
-
-        # 3. En yakındaki oyuncuyu ve 6 birim yakınlık şartını kontrol et (Aşama D)
-        uygun, durum, hedef_oyuncu, mesafe, healer_loc = await self._en_yakin_oyuncuyu_bul(
-            member, healer_roblox_name, healer_roblox_id
-        )
-
-        if not uygun or not hedef_oyuncu:
-            if durum == "oyunda_degil":
-                dm_text = (
-                    "❌ **Oyun İçi Konumunuz Tespit Edilemedi!**\n"
-                    "İlk yardım uygulayabilmek için ER:LC sunucusunda aktif olmalısınız."
-                )
-                pm_text = f":pm {healer_roblox_name} Konumunuz alinamadi! ER:LC sunucusunda aktif oldugunuzdan emin olun."
-                print(f"[İLK YARDIM HATA] {healer_roblox_name} konum tespit edilemedi (oyunda değil veya radarda yok).", flush=True)
-            elif durum == "baska_oyuncu_yok":
-                dm_text = (
-                    "❌ **Yakınınızda Başka Bir Oyuncu Bulunmuyor!**\n"
-                    "Sunucuda şu anda ilk yardım uygulayabileceğiniz başka bir oyuncu yok.\n"
-                    "*(Unutmayın: Bir kullanıcı kendisine ilk yardım uygulayamaz!)*"
-                )
-                pm_text = f":pm {healer_roblox_name} Sunucuda ilk yardim uygulayabileceginiz baska oyuncu yok!"
-                print(f"[İLK YARDIM BİLGİ] {healer_roblox_name} çevresinde başka oyuncu yok.", flush=True)
-            else:
-                en_yakin_str = f"**{hedef_oyuncu}** (`{round(mesafe, 1)} birim`)" if (hedef_oyuncu and mesafe is not None) else "Yok"
-                dm_text = (
-                    f"❌ **Yakınınızda İlk Yardım Uygulanacak Kimse Yok!**\n"
-                    f"İlk yardım uygulamak için yaralı oyuncunun **en fazla 6 birim** yakınında durmalısınız.\n\n"
-                    f"🧍 **En Yakın Oyuncu:** {en_yakin_str}\n"
-                    f"📏 **Gereken Mesafe:** `Azami 6 birim`"
-                )
-                pm_hedef = f"En yakin: {hedef_oyuncu} ({round(mesafe, 1)}m)" if (hedef_oyuncu and mesafe is not None) else ""
-                pm_text = f":pm {healer_roblox_name} 6 birim yakininizda kimse yok! {pm_hedef}".strip()
-                print(f"[İLK YARDIM BİLGİ] {healer_roblox_name} için en yakın oyuncu {hedef_oyuncu} ({round(mesafe, 1) if mesafe else '?'}m > 6m).", flush=True)
-
-            if interaction:
-                return await interaction.response.send_message(dm_text, ephemeral=True)
-            try:
-                await member.send(dm_text)
-            except Exception:
-                pass
-            if healer_roblox_name:
-                asyncio.create_task(send_erlc_command(pm_text))
-            return
-
-        # 4. DM Kanalını Aç ve 3 Butonlu İlk Yardım Panelini Gönder
-        try:
-            dm_channel = member.dm_channel or await member.create_dm()
-        except Exception:
-            dm_channel = None
-
-        if not dm_channel:
-            err = "❌ Discord DM kanalınız açılamadı."
-            if interaction:
-                return await interaction.response.send_message(err, ephemeral=True)
-            if healer_roblox_name:
-                asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Discord DM kanaliniz acilamadi!"))
-            return
-
         self.aktif_ilkyardimlar.add(member.id)
-
-        posta = healer_loc.get("postal", "-") if healer_loc else "-"
-        sokak = healer_loc.get("street", "-") if healer_loc else "-"
-
-        embed = discord.Embed(
-            title="🚑 PİYADE RP • ACİL İLK YARDIM MÜDAHALE PANELİ",
-            color=discord.Color.from_rgb(231, 76, 60),
-            timestamp=datetime.now(tz_tr)
-        )
-        embed.description = (
-            f"# 🩺 İlk Yardım Müdahalesi Başlatıldı!\n"
-            f"──────────────────────────────────────────\n"
-            f"🤕 **Müdahale Edilecek Kişi:** **{hedef_oyuncu}**\n"
-            f"📏 **Mesafe:** `{round(mesafe, 1)} birim` *(Uygun ✅)*\n"
-            f"📍 **Konum:** `Posta: {posta} | {sokak}`\n"
-            f"──────────────────────────────────────────\n"
-            f"### 📋 Butonların Açıklaması ve Kullanım Rehberi\n"
-            f"Aşağıdaki **3 butondan** yaralının durumuna uygun olanı seçin. Butona bastığınızda **20 saniye** süreniz başlayacak ve **karışık sırada** gelen 3 aşama butonuna aşağıdaki **doğru sırayla** basmanız gerekecektir:\n\n"
-            f"🩸 **1. Açık yara**\n"
-            f"> Kanamalı ve kesik yaralanmalarında kullanılır.\n"
-            f"> **Doğru Sıralama:** `Durumu kontrol et` ➔ `Yarayı temiz bez ile sar` ➔ `Stabilize et (Güvenceye Al)`\n\n"
-            f"🦴 **2. Kemik kırığı**\n"
-            f"> Kırık, çıkık ve ağır darbe durumlarında kullanılır.\n"
-            f"> **Doğru Sıralama:** `Durumu kontrol et` ➔ `Kırık olan kısmı sabitle` ➔ `Kişiye Hastaneye gitmesi için yardımcı ol`\n\n"
-            f"🩺 **3. Diğer Durumlar**\n"
-            f"> Bayılma, şok ve genel travma durumlarında kullanılır.\n"
-            f"> **Doğru Sıralama:** `Durumu kontrol et` ➔ `İlk Yardım uygula` ➔ `Stabilize et`\n"
-            f"──────────────────────────────────────────\n"
-            f"⚠️ **DİKKAT:** Buton sıralamasında hata yaparsanız veya **20 saniye** içinde tamamlamazsanız mesaj silinir ve ilk yardım başarısız olur!"
-        )
-        embed.set_footer(text="Piyade RP • Acil İlk Yardım Sistemi")
-
-        view = IlkYardimSecimView(
-            cog=self,
-            member=member,
-            healer_roblox=healer_roblox_name,
-            hedef_roblox=hedef_oyuncu,
-            mesafe=mesafe
-        )
-
+        panel_gonderildi = False
         try:
-            await dm_channel.send(embed=embed, view=view)
-            print(f"[İLK YARDIM BİLGİ] {healer_roblox_name} -> {hedef_oyuncu} ({round(mesafe, 1)}m) DM paneli başarıyla gönderildi.", flush=True)
-            if interaction:
-                await interaction.response.send_message(
-                    f"✅ **{hedef_oyuncu}** için ilk yardım müdahale paneli Discord DM kutunuza gönderildi!",
-                    ephemeral=True
-                )
-            else:
-                asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Ilk yardim paneli Discord DM kutunuza iletildi!"))
-        except discord.Forbidden:
-            self.aktif_ilkyardimlar.discard(member.id)
-            err_msg = "❌ Discord DM kutunuz kapalı olduğu için ilk yardım paneli gönderilemedi! Lütfen DM'lerinizi açın."
-            print(f"[İLK YARDIM HATA] {healer_roblox_name} ({member}) Discord DM kutusu kapalı!", flush=True)
-            if interaction:
-                await interaction.response.send_message(err_msg, ephemeral=True)
-            else:
-                asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Discord DM kutunuz kapali! Lutfen DM ayarinizi acip tekrar deneyin."))
+            # 2. Kullanıcı argüman olarak kendi adını yazdıysa engelle ([ Bir kullanıcı kendine ilkyardım uygulayamaz. ])
+            if cmd_arg and healer_roblox_name and cmd_arg.strip().lower() == healer_roblox_name.strip().lower():
+                msg = "❌ **Kendinize ilk yardım uygulayamazsınız!** İlk yardım yalnızca yakınınızdaki başka bir yaralıya uygulanabilir."
+                print(f"[İLK YARDIM UYARI] {healer_roblox_name} kendine ilk yardım uygulamaya çalıştı.", flush=True)
+                if interaction:
+                    return await _etkilesim_yanitla(interaction, msg, ephemeral=True)
+                try:
+                    await member.send(msg)
+                except Exception:
+                    pass
+                asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Kendinize ilk yardim uygulayamazsiniz!"))
+                return
+
+            # 3. En yakındaki oyuncuyu ve 6 birim yakınlık şartını kontrol et (Aşama D)
+            uygun, durum, hedef_oyuncu, mesafe, healer_loc = await self._en_yakin_oyuncuyu_bul(
+                member, healer_roblox_name, healer_roblox_id
+            )
+
+            if not uygun or not hedef_oyuncu:
+                if durum == "oyunda_degil":
+                    dm_text = (
+                        "❌ **Oyun İçi Konumunuz Tespit Edilemedi!**\n"
+                        "İlk yardım uygulayabilmek için ER:LC sunucusunda aktif olmalısınız."
+                    )
+                    pm_text = f":pm {healer_roblox_name} Konumunuz alinamadi! ER:LC sunucusunda aktif oldugunuzdan emin olun."
+                    print(f"[İLK YARDIM HATA] {healer_roblox_name} konum tespit edilemedi (oyunda değil veya radarda yok).", flush=True)
+                elif durum == "baska_oyuncu_yok":
+                    dm_text = (
+                        "❌ **Yakınınızda Başka Bir Oyuncu Bulunmuyor!**\n"
+                        "Sunucuda şu anda ilk yardım uygulayabileceğiniz başka bir oyuncu yok.\n"
+                        "*(Unutmayın: Bir kullanıcı kendisine ilk yardım uygulayamaz!)*"
+                    )
+                    pm_text = f":pm {healer_roblox_name} Sunucuda ilk yardim uygulayabileceginiz baska oyuncu yok!"
+                    print(f"[İLK YARDIM BİLGİ] {healer_roblox_name} çevresinde başka oyuncu yok.", flush=True)
+                else:
+                    en_yakin_str = f"**{hedef_oyuncu}** (`{round(mesafe, 1)} birim`)" if (hedef_oyuncu and mesafe is not None) else "Yok"
+                    dm_text = (
+                        f"❌ **Yakınınızda İlk Yardım Uygulanacak Kimse Yok!**\n"
+                        f"İlk yardım uygulamak için yaralı oyuncunun **en fazla 6 birim** yakınında durmalısınız.\n\n"
+                        f"🧍 **En Yakın Oyuncu:** {en_yakin_str}\n"
+                        f"📏 **Gereken Mesafe:** `Azami 6 birim`"
+                    )
+                    pm_hedef = f"En yakin: {hedef_oyuncu} ({round(mesafe, 1)} birim)" if (hedef_oyuncu and mesafe is not None) else ""
+                    pm_text = f":pm {healer_roblox_name} 6 birim yakininizda kimse yok! {pm_hedef}".strip()
+                    print(f"[İLK YARDIM BİLGİ] {healer_roblox_name} için en yakın oyuncu {hedef_oyuncu} ({round(mesafe, 1) if mesafe is not None else '?'} birim > 6 birim).", flush=True)
+
+                if interaction:
+                    return await _etkilesim_yanitla(interaction, dm_text, ephemeral=True)
+                try:
+                    await member.send(dm_text)
+                except Exception:
+                    pass
+                if healer_roblox_name:
+                    asyncio.create_task(send_erlc_command(pm_text))
+                return
+
+            # 4. DM Kanalını Aç ve 3 Butonlu İlk Yardım Panelini Gönder
+            try:
+                dm_channel = member.dm_channel or await member.create_dm()
+            except Exception:
+                dm_channel = None
+
+            if not dm_channel:
+                err = "❌ Discord DM kanalınız açılamadı."
+                if interaction:
+                    return await _etkilesim_yanitla(interaction, err, ephemeral=True)
+                if healer_roblox_name:
+                    asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Discord DM kanaliniz acilamadi!"))
+                return
+
+            posta = healer_loc.get("postal", "-") if healer_loc else "-"
+            sokak = healer_loc.get("street", "-") if healer_loc else "-"
+
+            embed = discord.Embed(
+                title="🚑 PİYADE RP • ACİL İLK YARDIM MÜDAHALE PANELİ",
+                color=discord.Color.from_rgb(231, 76, 60),
+                timestamp=datetime.now(tz_tr)
+            )
+            embed.description = (
+                f"# 🩺 İlk Yardım Müdahalesi Başlatıldı!\n"
+                f"──────────────────────────────────────────\n"
+                f"🤕 **Müdahale Edilecek Kişi:** **{hedef_oyuncu}**\n"
+                f"📏 **Mesafe:** `{round(mesafe, 1)} birim` *(Uygun ✅)*\n"
+                f"📍 **Konum:** `Posta: {posta} | {sokak}`\n"
+                f"──────────────────────────────────────────\n"
+                f"### 📋 Butonların Açıklaması ve Kullanım Rehberi\n"
+                f"Aşağıdaki **3 butondan** yaralının durumuna uygun olanı seçin. Butona bastığınızda **20 saniye** süreniz başlayacak ve **karışık sırada** gelen 3 aşama butonuna aşağıdaki **doğru sırayla** basmanız gerekecektir:\n\n"
+                f"🩸 **1. Açık yara**\n"
+                f"> Kanamalı ve kesik yaralanmalarında kullanılır.\n"
+                f"> **Doğru Sıralama:** `Durumu kontrol et` ➔ `Yarayı temiz bez ile sar` ➔ `Stabilize et (Güvenceye Al)`\n\n"
+                f"🦴 **2. Kemik kırığı**\n"
+                f"> Kırık, çıkık ve ağır darbe durumlarında kullanılır.\n"
+                f"> **Doğru Sıralama:** `Durumu kontrol et` ➔ `Kırık olan kısmı sabitle` ➔ `Kişiye Hastaneye gitmesi için yardımcı ol`\n\n"
+                f"🩺 **3. Diğer Durumlar**\n"
+                f"> Bayılma, şok ve genel travma durumlarında kullanılır.\n"
+                f"> **Doğru Sıralama:** `Durumu kontrol et` ➔ `İlk Yardım uygula` ➔ `Stabilize et`\n"
+                f"──────────────────────────────────────────\n"
+                f"⚠️ **DİKKAT:** Buton sıralamasında hata yaparsanız veya **20 saniye** içinde tamamlamazsanız mesaj silinir ve ilk yardım başarısız olur!"
+            )
+            embed.set_footer(text="Piyade RP • Acil İlk Yardım Sistemi")
+
+            view = IlkYardimSecimView(
+                cog=self,
+                member=member,
+                healer_roblox=healer_roblox_name,
+                hedef_roblox=hedef_oyuncu,
+                mesafe=mesafe
+            )
+
+            try:
+                await dm_channel.send(embed=embed, view=view)
+                panel_gonderildi = True
+                print(f"[İLK YARDIM BİLGİ] {healer_roblox_name} -> {hedef_oyuncu} ({round(mesafe, 1)} birim) DM paneli başarıyla gönderildi.", flush=True)
+                if interaction:
+                    await _etkilesim_yanitla(
+                        interaction,
+                        f"✅ **{hedef_oyuncu}** için ilk yardım müdahale paneli Discord DM kutunuza gönderildi!",
+                        ephemeral=True
+                    )
+                else:
+                    asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Ilk yardim paneli Discord DM kutunuza iletildi!"))
+            except discord.Forbidden:
+                err_msg = "❌ Discord DM kutunuz kapalı olduğu için ilk yardım paneli gönderilemedi! Lütfen DM'lerinizi açın."
+                print(f"[İLK YARDIM HATA] {healer_roblox_name} ({member}) Discord DM kutusu kapalı!", flush=True)
+                if interaction:
+                    await _etkilesim_yanitla(interaction, err_msg, ephemeral=True)
+                else:
+                    asyncio.create_task(send_erlc_command(f":pm {healer_roblox_name} Discord DM kutunuz kapali! Lutfen DM ayarinizi acip tekrar deneyin."))
+        finally:
+            if not panel_gonderildi:
+                self.aktif_ilkyardimlar.discard(member.id)
 
     async def baslat_asama_sureci(
         self,
@@ -733,8 +741,8 @@ class IlkYardimSistemi(commands.Cog):
             # Oyun içinde ":heal [kullanıcı adı]" komutunu çalıştır
             print(f"[İLK YARDIM BAŞARILI] {healer_roblox} -> {hedef_roblox} iyileştirildi (:heal {hedef_roblox})", flush=True)
             await send_erlc_command(f":heal {hedef_roblox}")
-            await send_erlc_command(f":pm {hedef_roblox} {healer_roblox} tarafindan ilk yardim ile iyilestirildiniz.")
-            await send_erlc_command(f":pm {healer_roblox} Ilk yardim basarili! {hedef_roblox} iyilestirildi.")
+            asyncio.create_task(send_erlc_command(f":pm {hedef_roblox} {healer_roblox} tarafindan ilk yardim ile iyilestirildiniz."))
+            asyncio.create_task(send_erlc_command(f":pm {healer_roblox} Ilk yardim basarili! {hedef_roblox} iyilestirildi."))
 
         async def on_fail(step_interaction: Optional[discord.Interaction], sebep: str):
             if done_event.is_set():
@@ -810,6 +818,7 @@ class IlkYardimSistemi(commands.Cog):
     # ── DISCORD SLASH KOMUTU (Discord üzerinden de kullanılabilir) ──
     @app_commands.command(name="ilkyardim", description="Oyun içinde en yakınınızdaki (6 birim) oyuncuya ilk yardım uygular.")
     async def cmd_ilkyardim(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         r_ad, r_id = discord_to_roblox(interaction.user.id, interaction.user.display_name)
         await self.execute_ilkyardim_flow(
             member=interaction.user,

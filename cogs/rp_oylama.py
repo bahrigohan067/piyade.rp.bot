@@ -8,6 +8,7 @@ import asyncio
 import aiohttp
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+from utils.erlc_limits import kalan_bekleme, blok_kaydet
 
 # ── SABİT TANIMLAMALAR VE ID'LER ──
 GUILD_ID = 1529545898294509589
@@ -66,13 +67,14 @@ def clean_ascii_for_roblox(text: str) -> str:
 
 _ERLC_CMD_LOCK = asyncio.Lock()
 _LAST_ERLC_CMD_TIME: float = 0.0
+_ERLC_BEKLEYEN: int = 0
 
-async def send_erlc_command(command_text: str) -> dict:
+async def send_erlc_command(command_text: str, ttl: float | None = None) -> dict:
     """
     Roblox ER:LC sunucusuna uzaktan komut gönderir (Örn: :m, :pm, :heal, :respawn all).
     ER:LC 5 saniyede 1 komut sınırına sahip olduğu için merkezi kilit ile sıraya alır.
     """
-    global _LAST_ERLC_CMD_TIME
+    global _LAST_ERLC_CMD_TIME, _ERLC_BEKLEYEN
     api_key = os.getenv("ERLC_API_KEY", "").strip("'\" \r\n\t")
     if not api_key:
         msg = "ERLC_API_KEY ortam değişkeni bulunamadı! Lütfen Railway ortam değişkenlerini kontrol edin."
@@ -81,6 +83,14 @@ async def send_erlc_command(command_text: str) -> dict:
 
     # Roblox chat/komut motoru Türkçe karakterleri bozmasın diye temizle
     clean_command = clean_ascii_for_roblox(command_text)
+    is_pm = clean_command.lower().startswith(":pm ")
+    if ttl is None and is_pm:
+        ttl = 45.0
+
+    if _ERLC_BEKLEYEN > 15 and is_pm:
+        msg = "Komut kuyrugu dolu"
+        print(f"[RP OYLAMA UYARI] {msg} ({_ERLC_BEKLEYEN}), :pm iptal edildi: '{clean_command}'", flush=True)
+        return {"success": False, "status": None, "message": msg, "command": clean_command}
 
     headers = {
         "Server-Key": api_key,
@@ -90,18 +100,35 @@ async def send_erlc_command(command_text: str) -> dict:
     url = "https://api.erlc.gg/v2/server/command"
     payload = {"command": clean_command}
 
-    async with _ERLC_CMD_LOCK:
-        elapsed = time.time() - _LAST_ERLC_CMD_TIME
-        if elapsed < 5.1:
-            await asyncio.sleep(5.1 - elapsed)
+    t0 = time.time()
+    _ERLC_BEKLEYEN += 1
+    try:
+        async with _ERLC_CMD_LOCK:
+            if ttl is not None and (time.time() - t0 > ttl):
+                msg = "Komut kuyrukta cok bekledigi icin iptal edildi"
+                print(f"[RP OYLAMA UYARI] {msg}: '{clean_command}'", flush=True)
+                return {"success": False, "status": None, "message": msg, "command": clean_command}
 
-        try:
-            timeout = aiohttp.ClientTimeout(total=10)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(url, headers=headers, json=payload) as resp:
-                    status = resp.status
-                    resp_text = await resp.text()
-                    _LAST_ERLC_CMD_TIME = time.time()
+            bekle = kalan_bekleme()
+            if bekle > 15:
+                msg = f"ER:LC API hız sınırı bloğu aktif ({round(bekle, 1)}s kaldı)."
+                print(f"[RP OYLAMA UYARI] {msg} Komut iptal edildi: '{clean_command}'", flush=True)
+                return {"success": False, "status": 429, "message": msg, "command": clean_command}
+            elif bekle > 0:
+                await asyncio.sleep(bekle)
+
+            elapsed = time.time() - _LAST_ERLC_CMD_TIME
+            if elapsed < 5.1:
+                await asyncio.sleep(5.1 - elapsed)
+
+            try:
+                timeout = aiohttp.ClientTimeout(total=10)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.post(url, headers=headers, json=payload) as resp:
+                        status = resp.status
+                        resp_text = await resp.text()
+                        last_headers = resp.headers
+                        _LAST_ERLC_CMD_TIME = time.time()
 
                     # Eğer v2 404 dönerse v1'i dene
                     if status == 404:
@@ -109,16 +136,24 @@ async def send_erlc_command(command_text: str) -> dict:
                         async with session.post(url_v1, headers=headers, json=payload) as resp_v1:
                             status = resp_v1.status
                             resp_text = await resp_v1.text()
+                            last_headers = resp_v1.headers
                             _LAST_ERLC_CMD_TIME = time.time()
 
-                    # Eğer 429 (Rate Limit - 5 saniyede 1 komut) gelirse, 5.2 saniye bekleyip 1 kez otomatik tekrar dene
+                    # Eğer 429 (Rate Limit) gelirse Retry-After kadar bekle (<= 15 sn ise 1 kez dene)
                     if status == 429:
-                        print(f"[RP OYLAMA UYARI] ER:LC API hız sınırına (429) takıldı. 5.2 saniye beklenip tekrar deneniyor: '{clean_command}'", flush=True)
-                        await asyncio.sleep(5.2)
-                        async with session.post(url, headers=headers, json=payload) as retry_resp:
-                            status = retry_resp.status
-                            resp_text = await retry_resp.text()
-                            _LAST_ERLC_CMD_TIME = time.time()
+                        sure = blok_kaydet(last_headers)
+                        if sure <= 15:
+                            print(f"[RP OYLAMA UYARI] ER:LC API hız sınırına (429) takıldı. {sure + 0.5}s beklenip 1 kez tekrar deneniyor: '{clean_command}'", flush=True)
+                            await asyncio.sleep(sure + 0.5)
+                            async with session.post(url, headers=headers, json=payload) as retry_resp:
+                                status = retry_resp.status
+                                resp_text = await retry_resp.text()
+                                last_headers = retry_resp.headers
+                                _LAST_ERLC_CMD_TIME = time.time()
+                            if status == 429:
+                                blok_kaydet(last_headers)
+                        else:
+                            print(f"[RP OYLAMA UYARI] ER:LC API hız sınırına (429) takıldı ({sure}s > 15s). Yeniden denenmeyecek: '{clean_command}'", flush=True)
 
                     if status in (200, 204):
                         print(f"[RP OYLAMA BAŞARILI] Roblox ER:LC komutu iletildi: '{clean_command}' (HTTP {status})", flush=True)
@@ -144,10 +179,12 @@ async def send_erlc_command(command_text: str) -> dict:
                         msg = f"HTTP {status}: {resp_text}"
                         print(f"[RP OYLAMA HATA] ER:LC komut başarısız: {msg}", flush=True)
                         return {"success": False, "command": command_text, "status": status, "message": msg}
-        except Exception as e:
-            msg = f"İstek hatası: {e}"
-            print(f"[RP OYLAMA HATA] {msg}", flush=True)
-            return {"success": False, "command": command_text, "status": None, "message": msg}
+            except Exception as e:
+                msg = f"İstek hatası: {e}"
+                print(f"[RP OYLAMA HATA] {msg}", flush=True)
+                return {"success": False, "command": command_text, "status": None, "message": msg}
+    finally:
+        _ERLC_BEKLEYEN -= 1
 
 async def send_erlc_announcement(command_text: str = ":m RP Başlamıştır , herkese iyi roller.") -> dict:
     """Geriye uyumluluk için send_erlc_announcement fonksiyonu send_erlc_command'ı çağırır."""

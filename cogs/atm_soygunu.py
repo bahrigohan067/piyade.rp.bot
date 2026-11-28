@@ -91,6 +91,26 @@ def normalize_erlc_cmd(text: str) -> str:
     return t
 
 
+def _atmsoy_komut_metni_mi(cmd_text: str) -> bool:
+    if not cmd_text:
+        return False
+    s = cmd_text.strip()
+    if not (s.startswith(";") or s.startswith(":")):
+        return False
+    sonrasi = s[1:].strip()
+    if not sonrasi:
+        return False
+    ilk_kelime = sonrasi.split(None, 1)[0]
+    return normalize_erlc_cmd(ilk_kelime) in ("atmsoy", "atm-soy", "atm_soy")
+
+
+async def _etkilesim_yanitla(interaction: discord.Interaction, content: str, ephemeral: bool = True):
+    if interaction.response.is_done():
+        await interaction.followup.send(content, ephemeral=ephemeral)
+    else:
+        await interaction.response.send_message(content, ephemeral=ephemeral)
+
+
 def kaydet_soygun_data(data: dict):
     try:
         os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
@@ -328,6 +348,7 @@ class ATMSoygunu(commands.Cog):
         self.cooldowns: dict = self.data.get("cooldowns", {})
         self.islenen_komutlar: set = set()
         self.aktif_soygunlar: set = set()
+        self._son_tetik: dict[int, float] = {}
         self.son_webhook_kayitlari: list = []
         self.toplam_gecerli_webhook: int = 0
         self.toplam_reddedilen_probe: int = 0
@@ -587,6 +608,8 @@ class ATMSoygunu(commands.Cog):
     # ── FALLBACK & ANLIK: WEBHOOK KANALI DİNLEYİCİSİ ──
     @commands.Cog.listener("on_message")
     async def on_message(self, message: discord.Message):
+        if self.bot.user and message.author.id == self.bot.user.id:
+            return
         if not (message.author.bot or message.webhook_id):
             return
 
@@ -597,7 +620,6 @@ class ATMSoygunu(commands.Cog):
             user_id_val = ""
 
             desc = embed.description or ""
-            title = embed.title or ""
 
             # ER:LC Standart Formatı: "Bacon_Exe1341:3847447402 used the command: :mod Bacon_Exe1341"
             m_used = re.search(r"\[?([A-Za-z0-9_]+)\]?(?::(\d+))?\s+used the command:\s*([^\n\r]+)", desc, re.IGNORECASE)
@@ -618,8 +640,7 @@ class ATMSoygunu(commands.Cog):
                 elif any(k in fn for k in ["user id", "userid", "roblox id", "roblox_id"]):
                     user_id_val = fv
 
-            combined_text = f"{message.content or ''} {title} {desc} {cmd_val}".lower()
-            if any(trig in combined_text for trig in [";atmsoy", ";atm-soy", ";atm soy", ":atmsoy", ":atm-soy", ":atm soy"]):
+            if _atmsoy_komut_metni_mi(cmd_val):
                 if not player_val:
                     m_p = re.search(r"(?:Player|Oyuncu|Executor)[:\s*]+([A-Za-z0-9_]+)", desc, re.IGNORECASE)
                     if m_p:
@@ -637,7 +658,7 @@ class ATMSoygunu(commands.Cog):
 
                     log_payload = {
                         "Player": f"{player_val}:{user_id_val}" if user_id_val else player_val,
-                        "Command": cmd_val or ";atmsoy",
+                        "Command": cmd_val,
                         "Timestamp": int(time.time())
                     }
                     print(f"[ATM SOYGUN WEBHOOK] Webhook'tan atmsoy yakalandı! Oyuncu: {player_val} (ID: {user_id_val})", flush=True)
@@ -645,27 +666,20 @@ class ATMSoygunu(commands.Cog):
                     return
 
         # 2. Embedsiz düz metin kontrolü
-        content_lower = (message.content or "").lower()
-        if any(trig in content_lower for trig in [";atmsoy", ";atm-soy", ";atm soy", ":atmsoy", ":atm-soy", ":atm soy"]):
-            m_used_plain = re.search(r"\[?([A-Za-z0-9_]+)\]?(?::(\d+))?\s+used the command:\s*([^\n\r]+)", message.content, re.IGNORECASE)
-            p_name = None
-            u_id = None
-            if m_used_plain:
-                p_name = m_used_plain.group(1)
-                u_id = m_used_plain.group(2)
-            else:
-                m_p = re.search(r"(?:player|oyuncu|kullanıcı)[:\s*]+([A-Za-z0-9_]+)", message.content, re.IGNORECASE)
-                if m_p:
-                    p_name = m_p.group(1)
-
-            if p_name:
-                log_payload = {
-                    "Player": f"{p_name}:{u_id}" if u_id else p_name,
-                    "Command": ";atmsoy",
-                    "Timestamp": int(time.time())
-                }
-                print(f"[ATM SOYGUN DÜZ METİN] Webhook metninden atmsoy yakalandı! Oyuncu: {p_name}", flush=True)
-                await self.handle_atmsoy_command(log_payload)
+        m_used_plain = re.search(r"\[?([A-Za-z0-9_]+)\]?(?::(\d+))?\s+used the command:\s*([^\n\r]+)", message.content or "", re.IGNORECASE)
+        if m_used_plain:
+            cmd_plain = m_used_plain.group(3).strip()
+            if _atmsoy_komut_metni_mi(cmd_plain):
+                p_name = m_used_plain.group(1).strip()
+                u_id = (m_used_plain.group(2) or "").strip()
+                if p_name:
+                    log_payload = {
+                        "Player": f"{p_name}:{u_id}" if u_id else p_name,
+                        "Command": cmd_plain,
+                        "Timestamp": int(time.time())
+                    }
+                    print(f"[ATM SOYGUN DÜZ METİN] Webhook metninden atmsoy yakalandı! Oyuncu: {p_name}", flush=True)
+                    await self.handle_atmsoy_command(log_payload)
 
     async def handle_atmsoy_command(self, log: dict):
         origin_id = str(log.get("origin") or log.get("roblox_id") or "").strip()
@@ -742,7 +756,7 @@ class ATMSoygunu(commands.Cog):
             return
 
         # 3. Discord Üyesini Bul (Önce kayit_data.json üzerinden roblox_id / roblox_name ile)
-        discord_id = roblox_to_discord(roblox_id, roblox_name)
+        discord_id = roblox_to_discord(roblox_id, roblox_name if not roblox_id else "")
         member = None
         if discord_id:
             member = guild.get_member(discord_id)
@@ -752,41 +766,18 @@ class ATMSoygunu(commands.Cog):
                 except Exception:
                     member = None
 
-        # 4. Kayıt verisinde bulunamadıysa sunucu üyelerinin isim/takma adlarında roblox_name ara
-        if not member and roblox_name:
-            r_lower = roblox_name.lower()
-            for m in guild.members:
-                disp_parts = [p.strip().lower() for p in m.display_name.split("|")]
-                if (
-                    r_lower == m.display_name.lower() or
-                    r_lower in disp_parts or
-                    r_lower == m.name.lower() or
-                    (m.nick and r_lower == m.nick.lower()) or
-                    r_lower in m.display_name.lower()
-                ):
-                    member = m
-                    break
-
-            if not member:
-                try:
-                    queried = await guild.query_members(query=roblox_name, limit=5)
-                    for qm in queried:
-                        if (
-                            r_lower == qm.display_name.lower() or
-                            r_lower in qm.display_name.lower() or
-                            r_lower == qm.name.lower()
-                        ):
-                            member = qm
-                            break
-                except Exception as e:
-                    print(f"[ATM SOYGUN] query_members hatası: {e}", flush=True)
-
         if not member:
             hedef_pm = roblox_name or roblox_id
             print(f"[ATM SOYGUN] '{hedef_pm}' (ID: {roblox_id}) için Discord eşleşmesi bulunamadı.", flush=True)
             if roblox_name:
                 await send_erlc_command(f":pm {roblox_name} Discord hesabinizi Piyade RP ile eslestirmelisiniz!")
             return
+
+        now_ts = time.time()
+        if now_ts - self._son_tetik.get(member.id, 0.0) < 3.0:
+            print(f"[ATM SOYGUN] Çift tetik yok sayıldı (3 sn içi): '{roblox_name or roblox_id}' ({member.id})", flush=True)
+            return
+        self._son_tetik[member.id] = now_ts
 
         # Eğer kayıttan member bulunduysa ama roblox_name hala boşsa kayıttaki adını veya display_name'ini al
         if not roblox_name:
@@ -808,7 +799,7 @@ class ATMSoygunu(commands.Cog):
         if member.id in self.aktif_soygunlar:
             msg = "⚠️ **Zaten devam eden aktif bir ATM kilit kırma işleminiz bulunuyor!** Lütfen Discord DM kutunuzu kontrol edin."
             if interaction:
-                return await interaction.response.send_message(msg, ephemeral=True)
+                return await _etkilesim_yanitla(interaction, msg, ephemeral=True)
             else:
                 try:
                     await member.send(msg)
@@ -816,7 +807,15 @@ class ATMSoygunu(commands.Cog):
                     pass
             return
 
-        # 2. Canlı Radar ve ATM Yakınlık Kontrolü (Azami 6 metre)
+        # 2. Canlı Radar ve ATM Yakınlık Kontrolü (Azami 6 birim)
+        if interaction is None:
+            radar_cog = self.bot.get_cog("LiveRadar")
+            if radar_cog and hasattr(radar_cog, "get_taze_oyuncu_konumlari"):
+                try:
+                    await radar_cog.get_taze_oyuncu_konumlari()
+                except Exception as e:
+                    print(f"[ATM SOYGUN] Taze konum hatasi: {e}", flush=True)
+
         uygun, durum, hedef_atm, mesafe, p_loc = kullanici_atm_kontrol(self.bot, member)
 
         # Eğer kullanici_atm_kontrol Discord adından konum bulamazsa doğrudan roblox_id veya roblox_name ile kontrol et
@@ -853,16 +852,16 @@ class ATMSoygunu(commands.Cog):
 
         if not uygun or not hedef_atm:
             en_yakin_isim = hedef_atm['name'] if hedef_atm else "Bilinmiyor"
-            mesafe_str = f"{round(mesafe, 1)} metre" if mesafe is not None else "Bilinmiyor"
+            mesafe_str = f"{round(mesafe, 1)} birim" if mesafe is not None else "Bilinmiyor"
 
             dm_text = (
                 f"❌ **Bir ATM Cihazının Yanında Değilsiniz!**\n"
-                f"ATM soymak için ER:LC oyununda bir ATM cihazının hemen yanında (azami 6 metre) durmalısınız.\n\n"
+                f"ATM soymak için ER:LC oyununda bir ATM cihazının hemen yanında (azami 6 birim) durmalısınız.\n\n"
                 f"📍 **En Yakın ATM:** **{en_yakin_isim}**\n"
-                f"📏 **Mevcut Mesafeniz:** `{mesafe_str}` *(İzin verilen: 6 metre)*"
+                f"📏 **Mevcut Mesafeniz:** `{mesafe_str}` *(İzin verilen: 6 birim)*"
             )
             if interaction:
-                await interaction.response.send_message(dm_text, ephemeral=True)
+                await _etkilesim_yanitla(interaction, dm_text, ephemeral=True)
             else:
                 try:
                     await member.send(dm_text)
@@ -885,7 +884,7 @@ class ATMSoygunu(commands.Cog):
                 f"⏱️ **Kalan Süre:** `{dakika} dakika {saniye} saniye` sonra tekrar soyabilirsiniz."
             )
             if interaction:
-                await interaction.response.send_message(dm_text, ephemeral=True)
+                await _etkilesim_yanitla(interaction, dm_text, ephemeral=True)
             else:
                 try:
                     await member.send(dm_text)
@@ -905,7 +904,7 @@ class ATMSoygunu(commands.Cog):
                 f"İllegal pazardan bir RFID Disruptor temin ettikten sonra tekrar deneyiniz."
             )
             if interaction:
-                await interaction.response.send_message(dm_text, ephemeral=True)
+                await _etkilesim_yanitla(interaction, dm_text, ephemeral=True)
             else:
                 try:
                     await member.send(dm_text)
@@ -923,7 +922,7 @@ class ATMSoygunu(commands.Cog):
         if not dm_channel:
             err = "❌ Discord DM kanalınız açılamadı."
             if interaction:
-                return await interaction.response.send_message(err, ephemeral=True)
+                return await _etkilesim_yanitla(interaction, err, ephemeral=True)
             return
 
         embed = discord.Embed(
@@ -956,13 +955,13 @@ class ATMSoygunu(commands.Cog):
         try:
             await dm_channel.send(embed=embed, view=view)
             if interaction:
-                await interaction.response.send_message("✅ **ATM kilit kırma paneli Discord DM kutunuza gönderildi!**", ephemeral=True)
+                await _etkilesim_yanitla(interaction, "✅ **ATM kilit kırma paneli Discord DM kutunuza gönderildi!**", ephemeral=True)
             else:
                 asyncio.create_task(send_erlc_command(f":pm {roblox_name} ATM Kilit Kirma Paneli Discord DM kutunuza gonderildi!"))
         except discord.Forbidden:
             err_msg = "❌ Discord DM kutunuz kapalı olduğu için soygun paneli gönderilemedi! Lütfen gizlilik ayarlarından sunucu üyelerinden gelen DM'leri açın."
             if interaction:
-                await interaction.response.send_message(err_msg, ephemeral=True)
+                await _etkilesim_yanitla(interaction, err_msg, ephemeral=True)
             else:
                 asyncio.create_task(send_erlc_command(f":pm {roblox_name} Discord DM kutunuz kapali! Lutfen DM'leri acin."))
 
@@ -1262,6 +1261,7 @@ class ATMSoygunu(commands.Cog):
     # ── SLASH KOMUT (Discord üzerinden de tetiklenebilir) ──
     @app_commands.command(name="atmsoy", description="En yakınınızdaki ATM'yi soymak için kilit kırma arayüzünü açar.")
     async def cmd_atmsoy(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         await self.execute_atmsoy_flow(interaction.user, interaction.user.display_name, interaction=interaction)
 
     # ── TEŞHİS & TEST KOMUTU (ER:LC Event Webhook Durumu ve Ham Veri Görüntüleyici) ──
