@@ -40,9 +40,50 @@ ESK_AYAR_FILE = os.path.join(DATA_DIR, "esk_ayar.json")
 
 TZ_TR = timezone(timedelta(hours=3))
 
+# Railway Volume /app/data klasörünü maskelerse bile E.S.K katalog ve eşleşmesinin
+# boş kalmaması için 33 ER:LC silahını içeren varsayılan yedek tablo
+VARSAYILAN_SILAH_ESLESME: Dict[str, list] = {
+    "Beretta M9": ["Beretta 92"],
+    "M249": [],
+    "Remington MSR": [],
+    "AK47": [],
+    "PPSH 41": [],
+    "Colt M1911": ["Colt 1911"],
+    "Remington 700": [],
+    "TEC-9": [],
+    "Desert Eagle": [],
+    "M14": [],
+    "LMT L129A1": [],
+    "Kriss Vector": [],
+    "Colt Python": [],
+    "Skorpion": [],
+    "Remington 870": [],
+    "Lemat Revolver": [],
+    "Ruger SR 556": [],
+    "Orsis T 5000": [],
+    "M&P 15": [],
+    "Glock 17": [],
+    "M&P 9": [],
+    "Sauer P226": [],
+    "Shield 9": [],
+    "FN Five-seven": [],
+    "M4A1": [],
+    "Fabarm FP6": [],
+    "Benelli M4": [],
+    "MP5": [],
+    "Kahr CW9": [],
+    "Model 29": [],
+    "SPAS 12": [],
+    "Type 89": [],
+    "G36C": [],
+}
 
-def _katalog_yukle() -> Set[str]:
-    """data/silahlar.json içindeki tüm silah adlarını normalize edilmiş küme olarak döndürür."""
+
+def _katalog_yukle(eslesme_yedek: Optional[Dict[str, list]] = None) -> Set[str]:
+    """
+    data/silahlar.json içindeki tüm silah adlarını normalize edilmiş küme olarak döndürür.
+    Dosya Railway Volume nedeniyle diskte yoksa eşleşme tablosu anahtarlarına (33 silah) düşer.
+    """
     veri = load_json(SILAHLAR_FILE, {})
     adlar: Set[str] = set()
     if isinstance(veri, dict):
@@ -56,13 +97,29 @@ def _katalog_yukle() -> Set[str]:
                     n = norm(ad)
                     if n:
                         adlar.add(n)
+    if not adlar:
+        yedek = eslesme_yedek if isinstance(eslesme_yedek, dict) and eslesme_yedek else VARSAYILAN_SILAH_ESLESME
+        for ad in yedek.keys():
+            n = norm(ad)
+            if n:
+                adlar.add(n)
+        log.info("data/silahlar.json bulunamadı; yedek katalog kullanıldı (%d silah).", len(adlar))
     return adlar
 
 
 def _eslesme_yukle() -> Dict[str, list]:
-    """data/silah_eslesme.json dosyasından ER:LC -> envanter silah eşleşmesini yükler."""
+    """
+    data/silah_eslesme.json dosyasından ER:LC -> envanter silah eşleşmesini yükler.
+    Dosya yoksa veya boşsa (ör. yeni bağlanan Railway Volume) varsayılan 33 silahlık
+    tabloyu atomik olarak diske yazar ve döndürür.
+    """
     veri = load_json(SILAH_ESLESME_FILE, {})
-    return veri if isinstance(veri, dict) else {}
+    if isinstance(veri, dict) and veri:
+        return veri
+    yedek = {k: list(v) for k, v in VARSAYILAN_SILAH_ESLESME.items()}
+    save_json_atomic(SILAH_ESLESME_FILE, yedek)
+    log.info("data/silah_eslesme.json bulunamadı; varsayılan eşleşme tablosu oluşturuldu (%d silah).", len(yedek))
+    return yedek
 
 
 def _mod_yukle() -> str:
@@ -86,8 +143,8 @@ class SilahKontrol(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.mod: str = _mod_yukle()
-        self.katalog_norm: Set[str] = _katalog_yukle()
         self.eslesme: Dict[str, list] = _eslesme_yukle()
+        self.katalog_norm: Set[str] = _katalog_yukle(self.eslesme)
 
         # Envanterdeki silahları embed'de göstermek için bilinen silah eşya adları kümesi
         self.bilinen_silah_esyalari_norm: Set[str] = set(self.katalog_norm)

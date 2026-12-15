@@ -1,0 +1,209 @@
+{
+  "aciklama": "Piyade RP ER:LC Sunucu Silah Veri Tabanı",
+  "gruplar": {
+    "sivil_silahlar": [
+      "Beretta M9",
+      "M249",
+      "Remington MSR",
+      "AK47",
+      "PPSH 41",
+      "Colt M1911",
+      "Remington 700",
+      "TEC-9",
+      "Desert Eagle",
+      "M14",
+      "LMT L129A1",
+      "Kriss Vector",
+      "Colt Python",
+      "Skorpion",
+      "Remington 870",
+      "Lemat Revolver"
+    ],
+    "yasal_silahlar": [
+      "Ruger SR 556",
+      "Orsis T 5000",
+      "M&P 15",
+      "Glock 17",
+      "M&P 9",
+      "Sauer P226",
+      "Shield 9",
+      "FN Five-seven",
+      "M4A1",
+      "Fabarm FP6",
+      "Benelli M4",
+      "MP5",
+      "Kahr CW9",
+      "Model 29",
+      "SPAS 12",
+      "Type 89",
+      "G36C"
+    ]
+  },
+  "silahlar": {
+    "Beretta M9": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "M249": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Remington MSR": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "AK47": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "PPSH 41": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Colt M1911": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Remington 700": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "TEC-9": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Desert Eagle": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "M14": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "LMT L129A1": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Kriss Vector": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Colt Python": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Skorpion": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Remington 870": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Lemat Revolver": {
+      "kategori": "Sivil Silah",
+      "grup": "Civilian Guns",
+      "emoji": "🔫"
+    },
+    "Ruger SR 556": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Orsis T 5000": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "M&P 15": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Glock 17": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "M&P 9": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Sauer P226": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Shield 9": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "FN Five-seven": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "M4A1": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Fabarm FP6": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Benelli M4": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "MP5": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Kahr CW9": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Model 29": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "SPAS 12": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "Type 89": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    },
+    "G36C": {
+      "kategori": "Yasal Silah",
+      "grup": "Yasal Silahlar",
+      "emoji": "🔫"
+    }
+  }
+}

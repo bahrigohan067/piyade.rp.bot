@@ -360,6 +360,8 @@ class LiveRadar(commands.Cog):
             posta_kodu = loc.get("PostalCode", "-")
             sokak = loc.get("StreetName", "-")
             bina = loc.get("BuildingNumber", "-")
+            takim_ham = p.get("Team") if p.get("Team") is not None else p.get("team")
+            takim = str(takim_ham).strip() if takim_ham is not None and str(takim_ham).strip() else None
 
             yeni_aktif[isim] = {
                 "roblox_id": r_id,
@@ -368,7 +370,8 @@ class LiveRadar(commands.Cog):
                 "z": round(z, 1) if isinstance(z, (int, float)) else z,
                 "postal": posta_kodu,
                 "street": sokak,
-                "building": bina
+                "building": bina,
+                "team": takim,
             }
 
         # Aktif oyuncuları ve son konumları anlık güncelle
@@ -417,6 +420,8 @@ class LiveRadar(commands.Cog):
                             posta_kodu = loc.get("PostalCode", "-")
                             sokak = loc.get("StreetName", "-")
                             bina = loc.get("BuildingNumber", "-")
+                            takim_ham = p.get("Team") if p.get("Team") is not None else p.get("team")
+                            takim = str(takim_ham).strip() if takim_ham is not None and str(takim_ham).strip() else None
                             yeni_aktif[isim] = {
                                 "roblox_id": r_id,
                                 "x": round(x, 1) if isinstance(x, (int, float)) else x,
@@ -424,7 +429,8 @@ class LiveRadar(commands.Cog):
                                 "z": round(z, 1) if isinstance(z, (int, float)) else z,
                                 "postal": posta_kodu,
                                 "street": sokak,
-                                "building": bina
+                                "building": bina,
+                                "team": takim,
                             }
                         if yeni_aktif:
                             self.aktif_oyuncular = yeni_aktif

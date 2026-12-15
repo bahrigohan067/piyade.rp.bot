@@ -322,3 +322,138 @@ def test_yetkisiz_kullanici_esk_mod_ve_erlc_teshis_reddedilir(monkeypatch):
         assert len(bolunmus) >= 2
 
     asyncio.run(_run())
+
+
+def test_volume_bosken_yedek_katalog_ve_eslesme_yuklenir(monkeypatch, tmp_path):
+    """Railway Volume /app/data klasörünü gizlese bile 33 silahlık yedek katalog ve eşleşme yüklenmeli."""
+    eksik_silahlar = tmp_path / "silahlar.json"
+    eksik_eslesme = tmp_path / "silah_eslesme.json"
+    monkeypatch.setattr(sk_mod, "SILAHLAR_FILE", str(eksik_silahlar))
+    monkeypatch.setattr(sk_mod, "SILAH_ESLESME_FILE", str(eksik_eslesme))
+    monkeypatch.setattr(sk_mod, "_mod_yukle", lambda: "canli")
+
+    bot = MagicMock()
+    cog = SilahKontrol(bot)
+
+    assert len(cog.katalog_norm) == 33
+    assert len(cog.eslesme) == 33
+    assert eksik_eslesme.exists()  # Boş Volume'da otomatik tohumlanmalı
+    assert eslesen_envanter_silahi("Beretta M9", {"Beretta 92": 1}, cog.eslesme) == "Beretta 92"
+    assert eslesen_envanter_silahi("Colt M1911", {"Colt 1911": 1}, cog.eslesme) == "Colt 1911"
+
+
+def test_live_radar_takim_ayristirma_ve_uc_uca_esk(monkeypatch, tmp_path):
+    """LiveRadar -> erlc_kill_log -> SilahKontrol uçtan uca akışı (ağsız, sahte ER:LC yanıtı)."""
+    import cogs.live_radar as lr_mod
+    from cogs.live_radar import LiveRadar
+
+    async def _run():
+        monkeypatch.setattr(lr_mod, "KILLER_FILE", str(tmp_path / "gunluk_killer.json"))
+        monkeypatch.setattr(lr_mod, "DASHBOARD_FILE", str(tmp_path / "radar_dashboard.json"))
+        monkeypatch.setenv("ERLC_API_KEY", "test-sahte-anahtar")
+
+        sahte_yanit_veri = {
+            "CurrentPlayers": 3,
+            "Players": [
+                {
+                    "Player": "SivilOyuncu:101",
+                    "Team": "Civilian",
+                    "Location": {"LocationX": 10.0, "LocationZ": 20.0, "PostalCode": "205", "StreetName": "Main"},
+                },
+                {
+                    "Player": "PolisOyuncu:102",
+                    "Team": "Police",
+                    "Location": {"LocationX": 30.0, "LocationZ": 40.0, "PostalCode": "206", "StreetName": "Oak"},
+                },
+                {
+                    "Player": "TakimsizOyuncu:103",
+                    "Location": {"LocationX": 50.0, "LocationZ": 60.0, "PostalCode": "207", "StreetName": "Pine"},
+                },
+            ],
+            "KillLogs": [
+                {"Killer": "SivilOyuncu:101", "Killed": "HedefA:201", "Weapon": "Beretta M9", "Timestamp": 1700001001},
+                {"Killer": "PolisOyuncu:102", "Killed": "HedefB:202", "Weapon": "Glock 17", "Timestamp": 1700001002},
+                {"Killer": "TakimsizOyuncu:103", "Killed": "HedefC:203", "Weapon": "AK47", "Timestamp": 1700001003},
+            ],
+        }
+
+        class _SahteResp:
+            status = 200
+            headers = {}
+
+            async def json(self):
+                return sahte_yanit_veri
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+        class _SahteSession:
+            def get(self, *args, **kwargs):
+                return _SahteResp()
+
+        gonderilen_pmler = []
+
+        async def sahte_gonderici(metin: str):
+            gonderilen_pmler.append(metin)
+            return (True, None)
+
+        kuyruk = KomutKuyrugu(sahte_gonderici)
+        kuyruk.ARALIK = 0.0
+        kuyruk.baslat()
+
+        sahte_kanal = MagicMock()
+        sahte_kanal.send = AsyncMock()
+        yakalanan_olaylar = []
+
+        bot = MagicMock()
+        bot.is_ready = MagicMock(return_value=True)
+        bot.erlc_kuyruk = kuyruk
+        bot.get_channel = MagicMock(side_effect=lambda cid: sahte_kanal if cid == ESK_LOG_KANAL_ID else None)
+        bot.fetch_channel = AsyncMock(return_value=None)
+        bot.dispatch = MagicMock(side_effect=lambda ev, *args: yakalanan_olaylar.append((ev, args)))
+
+        radar = LiveRadar(bot)
+        try:
+            radar.arkaplan_konum_loop.cancel()
+            radar.discord_dashboard_loop.cancel()
+            radar.get_session = AsyncMock(return_value=_SahteSession())
+
+            bot.get_cog = MagicMock(side_effect=lambda ad: radar if ad == "LiveRadar" else None)
+            monkeypatch.setattr(sk_mod, "_mod_yukle", lambda: "canli")
+            monkeypatch.setattr(sk_mod, "roblox_to_discord", lambda rid, rad="": 9000 + int(rid))
+            monkeypatch.setattr(sk_mod, "_get_raw_data", lambda: {"users": {}})
+            sk_cog = SilahKontrol(bot)
+            teshis_cog = ErlcTeshis(bot)
+
+            await radar.arkaplan_konum_loop.coro(radar)
+
+            assert radar.aktif_oyuncular["SivilOyuncu"]["team"] == "Civilian"
+            assert radar.aktif_oyuncular["PolisOyuncu"]["team"] == "Police"
+            assert radar.aktif_oyuncular["TakimsizOyuncu"]["team"] is None
+            assert len(yakalanan_olaylar) == 3
+
+            for ev, args in yakalanan_olaylar:
+                assert ev == "erlc_kill_log"
+                await sk_cog.kill(*args)
+            await asyncio.sleep(0.02)
+
+            # Sadece SivilOyuncu ihlal üretmeli; Polis muaf; TakimsizOyuncu atlanan_takim
+            assert sk_cog.sayaclar["uyari"] == 1
+            assert sk_cog.sayaclar["atlanan_takim"] == 1
+            assert sahte_kanal.send.call_count == 1
+            assert len(gonderilen_pmler) == 1
+            assert gonderilen_pmler[0].startswith(":pm SivilOyuncu ")
+
+            # Takım alanı None olan önbellekte /erlc-teshis Team=hayır raporlamalı
+            radar.aktif_oyuncular = {"TakimsizOyuncu": radar.aktif_oyuncular["TakimsizOyuncu"]}
+            ozet = teshis_cog._canli_veri_ozeti(None, "önbellek test")
+            assert "Team=`hayır`" in ozet
+        finally:
+            radar.arkaplan_konum_loop.cancel()
+            radar.discord_dashboard_loop.cancel()
+            kuyruk.durdur()
+
+    asyncio.run(_run())

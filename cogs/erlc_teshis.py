@@ -189,7 +189,7 @@ class ErlcTeshis(commands.Cog):
             if aktif:
                 ilk = next(iter(aktif.values()))
                 alanlar = sorted(ilk.keys()) if isinstance(ilk, dict) else []
-                team_var = "evet" if (isinstance(ilk, dict) and ("team" in ilk or "Team" in ilk)) else "hayır"
+                team_var = "evet" if (isinstance(ilk, dict) and bool(ilk.get("team") or ilk.get("Team"))) else "hayır"
                 loc_var = "evet" if (isinstance(ilk, dict) and "x" in ilk and "z" in ilk) else "hayır"
                 satirlar.append(f"**LiveRadar önbellek oyuncu sayısı:** `{len(aktif)}`")
                 satirlar.append(f"**Önbellek alanları:** `{', '.join(alanlar)}` | Team=`{team_var}` | X/Z=`{loc_var}`")
@@ -299,8 +299,11 @@ class ErlcTeshis(commands.Cog):
             silah_cog = self.bot.get_cog("SilahKontrol")
             if silah_cog is not None:
                 s = getattr(silah_cog, "sayaclar", {})
+                kat_sayi = len(getattr(silah_cog, "katalog_norm", set()) or set())
+                esl_sayi = len(getattr(silah_cog, "eslesme", {}) or {})
                 silah_metin = (
-                    f"**Mod:** `{getattr(silah_cog, 'mod', '?')}`\n"
+                    f"**Mod:** `{getattr(silah_cog, 'mod', '?')}` | "
+                    f"**Katalog:** `{kat_sayi}` | **Eşleşme:** `{esl_sayi}`\n"
                     f"**İşlenen:** `{s.get('islenen', 0)}` | **Uyarı:** `{s.get('uyari', 0)}`\n"
                     f"**Atlanan (katalog):** `{s.get('atlanan_katalog', 0)}` | "
                     f"**Atlanan (takım):** `{s.get('atlanan_takim', 0)}`\n"
