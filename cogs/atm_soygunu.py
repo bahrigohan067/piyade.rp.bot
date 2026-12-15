@@ -35,6 +35,7 @@ from cogs.envanter_sistemi import (
 )
 from cogs.live_radar import roblox_to_discord
 from cogs.rp_oylama import send_erlc_command
+from utils.erlc_router import KOMUTLAR as ERLC_ROUTER_KOMUTLAR, ascii_ad as erlc_ascii_ad
 
 # ── SABİTLER VE AYARLAR ──
 POLIS_BILDIRIM_KANAL_ID = 1561019123281039520
@@ -557,7 +558,7 @@ class ATMSoygunu(commands.Cog):
             asyncio.create_task(self.handle_atmsoy_command(log_payload))
             return
 
-        # 2. ;ilkyardım komutu kontrolü (merkezi takip için)
+        # 2. ;ilkyardım komutu kontrolü (yeni router'da kayıtlıysa eski dalı atla)
         comp_norm = cmd_norm.replace("-", "").replace("_", "").replace(" ", "")
         is_ilkyardim = (
             comp_norm == "ilkyardim" or
@@ -565,15 +566,15 @@ class ATMSoygunu(commands.Cog):
             (cmd_norm == "ilk" and "yardim" in arg_norm) or
             cmd_norm in ("yardim", "yardım")
         )
-        if is_ilkyardim:
+        if is_ilkyardim and "ilkyardim" not in ERLC_ROUTER_KOMUTLAR:
             print(
                 f"[ER:LC EVENT WEBHOOK] 🎯 ;ilkyardım yakalandı! İlk yardım modülüne (dispatch) iletildi. Origin: '{origin_val}'",
                 flush=True
             )
             return
 
-        # 3. Bilinmeyen komut uyarısı (Aşama B)
-        if event_type.lower() == "customcommand":
+        # 3. Bilinmeyen komut uyarısı (yeni router'da kayıtlı komutları atla)
+        if event_type.lower() == "customcommand" and erlc_ascii_ad(cmd_norm) not in ERLC_ROUTER_KOMUTLAR:
             print(
                 f"[ER:LC BİLİNMEYEN KOMUT] ⚠️ Sistemde kayıtlı olmayan bir komut kullanıldı: '{cmd_clean}' "
                 f"(Normalize: '{cmd_norm}') | Origin: '{origin_val}'",

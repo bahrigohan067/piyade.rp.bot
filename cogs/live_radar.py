@@ -12,6 +12,7 @@ from utils.erlc_limits import kalan_bekleme, blok_kaydet
 RADAR_KANAL_ID = 1553721461389266974
 RDM_LOG_KANAL_ID = 1554099605837185044
 ESK_LOG_KANAL_ID = 1557045447808520393
+ESK_ESKI_BLOK_AKTIF = False
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -359,6 +360,8 @@ class LiveRadar(commands.Cog):
             posta_kodu = loc.get("PostalCode", "-")
             sokak = loc.get("StreetName", "-")
             bina = loc.get("BuildingNumber", "-")
+            takim_ham = p.get("Team") if p.get("Team") is not None else p.get("team")
+            takim = str(takim_ham).strip() if takim_ham is not None and str(takim_ham).strip() else None
 
             yeni_aktif[isim] = {
                 "roblox_id": r_id,
@@ -367,7 +370,8 @@ class LiveRadar(commands.Cog):
                 "z": round(z, 1) if isinstance(z, (int, float)) else z,
                 "postal": posta_kodu,
                 "street": sokak,
-                "building": bina
+                "building": bina,
+                "team": takim,
             }
 
         # Aktif oyuncuları ve son konumları anlık güncelle
@@ -416,6 +420,8 @@ class LiveRadar(commands.Cog):
                             posta_kodu = loc.get("PostalCode", "-")
                             sokak = loc.get("StreetName", "-")
                             bina = loc.get("BuildingNumber", "-")
+                            takim_ham = p.get("Team") if p.get("Team") is not None else p.get("team")
+                            takim = str(takim_ham).strip() if takim_ham is not None and str(takim_ham).strip() else None
                             yeni_aktif[isim] = {
                                 "roblox_id": r_id,
                                 "x": round(x, 1) if isinstance(x, (int, float)) else x,
@@ -423,7 +429,8 @@ class LiveRadar(commands.Cog):
                                 "z": round(z, 1) if isinstance(z, (int, float)) else z,
                                 "postal": posta_kodu,
                                 "street": sokak,
-                                "building": bina
+                                "building": bina,
+                                "team": takim,
                             }
                         if yeni_aktif:
                             self.aktif_oyuncular = yeni_aktif
@@ -531,6 +538,7 @@ class LiveRadar(commands.Cog):
             victim_id = victim_raw.split(':')[1] if ':' in victim_raw else "0"
 
             pos_info = self.son_konumlar.get(killer_name, {})
+            self.bot.dispatch("erlc_kill_log", k, pos_info)
             x_val = pos_info.get("x", "-")
             z_val = pos_info.get("z", "-")
             postal = pos_info.get("postal", "-")
@@ -545,7 +553,7 @@ class LiveRadar(commands.Cog):
                 atesli_silah_mi = False
 
             # 4.A - E.S.K İhlali Denetimi (Envantersiz Silah Kullanımı)
-            if atesli_silah_mi:
+            if atesli_silah_mi and ESK_ESKI_BLOK_AKTIF:
                 esk_kanal = self.bot.get_channel(ESK_LOG_KANAL_ID)
                 if not esk_kanal:
                     try:
