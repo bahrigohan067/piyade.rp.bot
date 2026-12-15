@@ -6,6 +6,7 @@ cogs/atm_soygunu.py içindeki imzası doğrulanmış Event Webhook alıcısını
 """
 
 import logging
+import time
 from typing import Dict, Optional
 
 import aiohttp
@@ -25,6 +26,10 @@ class ErlcKomutlar(commands.Cog):
         self.bot = bot
         self.ad_onbellek: Dict[int, str] = {}   # roblox_id -> roblox adı
         self._session: Optional[aiohttp.ClientSession] = None
+        # /erlc-teshis komutu için webhook sayaçları
+        self.son_webhook_ts: Optional[float] = None
+        self.webhook_sayisi: int = 0
+        self.son_komut: Optional[str] = None
 
     async def cog_load(self):
         # Tüm cog'ların paylaşacağı TEK giden komut kuyruğu
@@ -47,6 +52,10 @@ class ErlcKomutlar(commands.Cog):
     async def webhook_komutu(self, origin, cmd_clean, cmd_arg, timestamp, data):
         """İmzası doğrulanmış ER:LC CustomCommand olayını router'a iletir."""
         try:
+            self.webhook_sayisi += 1
+            self.son_webhook_ts = time.time()
+            if cmd_clean:
+                self.son_komut = str(cmd_clean).strip()
             webhook_debug_logla(data)
             if not str(origin).isdigit() or not cmd_clean:
                 return

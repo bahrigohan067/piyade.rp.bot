@@ -131,6 +131,7 @@ class KomutKuyrugu:
         self.sayac = itertools.count()
         self.son: float = 0.0
         self._ilk_gonderildi: bool = False
+        self.son_hata: Optional[str] = None
         self.gorev: Optional[asyncio.Task] = None
 
     def baslat(self):
@@ -172,6 +173,8 @@ class KomutKuyrugu:
                     sonuc = (False, str(e))
                 self.son = time.monotonic()
                 self._ilk_gonderildi = True
+                if isinstance(sonuc, tuple) and len(sonuc) >= 2 and not sonuc[0] and sonuc[1]:
+                    self.son_hata = str(sonuc[1])
                 if not gelecek.done():
                     gelecek.set_result(sonuc)
             finally:
@@ -189,6 +192,11 @@ def varsayilan_kuyruk() -> KomutKuyrugu:
     except RuntimeError:
         pass
     return _VARSAYILAN_KUYRUK
+
+
+def uyari_403_goruldu() -> bool:
+    """ER:LC komut API'sinden çalışma boyunca 403 görülüp görülmediğini döndürür."""
+    return _uyari_403_yazildi
 
 
 def sifirla_403_uyarisi():
