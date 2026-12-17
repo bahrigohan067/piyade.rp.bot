@@ -194,7 +194,7 @@ def test_kuyruk_oncelik_aralik_ve_dolu(monkeypatch):
     asyncio.run(_run())
 
 
-def test_pm_100_karakter_kisaltma_ve_ping_ve_debug(monkeypatch, caplog):
+def test_pm_100_karakter_kisaltma_ve_debug(monkeypatch, caplog):
     # :pm 100 karakterden uzun olamaz
     uzun = ":pm UzunKullanici " + ("a" * 150)
     assert len(pm_metnini_kisalt(uzun)) <= 100
@@ -205,24 +205,7 @@ def test_pm_100_karakter_kisaltma_ve_ping_ve_debug(monkeypatch, caplog):
     monkeypatch.setenv("DEBUG_WEBHOOK", "1")
     with caplog.at_level(logging.INFO, logger="erlc.router"):
         sonuclar = [
-            webhook_debug_logla({"event": "CustomCommand", "origin": "1", "data": {"command": "ping", "argument": ""}})
+            webhook_debug_logla({"event": "CustomCommand", "origin": "1", "data": {"command": "ornek", "argument": ""}})
             for _ in range(7)
         ]
     assert sonuclar == [True, True, True, True, True, False, False]
-
-    # @komut("ping") -> ":pm Ad pong"
-    async def _run_ping():
-        durum_sifirla()
-        gonderilen = []
-        k = _sahte_kuyruk(gonderilen)
-        bot = SimpleNamespace(erlc_kuyruk=k)
-        try:
-            t = await dispatch(bot, "Zeynep", 404, ";ping", zaman=1700000200)
-            assert t is not None
-            await t
-            await asyncio.sleep(0.02)
-            assert ":pm Zeynep pong" in gonderilen
-        finally:
-            k.durdur()
-
-    asyncio.run(_run_ping())

@@ -228,13 +228,3 @@ def durum_sifirla():
     _GORULEN_PAKETLER.clear()
     _SON_KULLANIM.clear()
     _DEBUG_PAKET_SAYACI = 0
-
-
-# ── ÖRNEK KOMUT (Parça 6'da silinecek) ──
-@komut("ping")
-async def _ping_komutu(ctx: Ctx):
-    """Basit test komutu: oyuncuya :pm ile pong yanıtı gönderir."""
-    if not ctx.roblox_ad:
-        return
-    aktif_kuyruk = _kuyruk_sec(ctx.bot)
-    asyncio.create_task(aktif_kuyruk.ekle(f":pm {ctx.roblox_ad} pong", oncelik=1))
